@@ -53,6 +53,11 @@ fn to_command(a: &[String]) -> Option<Command> {
         "verify" => Command::Verify,
         "migrate" => Command::RunMigrations,
         "extract" => Command::ExtractData,
+        "login" => match arg(1)?.as_str() {
+            "external" | "externe" | "starcore" => Command::SetExternalLogin(true),
+            "nexusforever" | "internal" | "interne" => Command::SetExternalLogin(false),
+            _ => return None,
+        },
         "refresh" | "status" => Command::Refresh,
         "acccreate" => Command::CreateAccount { email: arg(1)?, password: arg(2)?, role: db::role_id(&arg(3).unwrap_or_else(|| "Administrator".into())) },
         "accdel" => Command::DeleteAccountByEmail(arg(1)?),
@@ -128,7 +133,7 @@ fn headless(h: orchestrator::Handles, actions: Vec<Vec<String>>) -> i32 {
         match a[0].as_str() {
             "start" | "status" => {
                 for sv in &s.services {
-                    out(format!("  {:<16} {:<10} pid {:<6} port {}", sv.key, if sv.ready { "prêt" } else if sv.running { "démarrage" } else { "arrêté" }, sv.pid, sv.port.map(|p| p.to_string()).unwrap_or_else(|| "-".into())));
+                    out(format!("  {:<16} {:<10} pid {:<6} port {}", sv.key, if sv.external { if sv.ready { "externe" } else { "ext.absent" } } else if sv.ready { "prêt" } else if sv.running { "démarrage" } else { "arrêté" }, sv.pid, sv.port.map(|p| p.to_string()).unwrap_or_else(|| "-".into())));
                 }
                 if a[0] == "status" {
                     out(format!("  base : {} ; comptes : {} ; personnages : {} ; monde : {}", if s.db_up { "en service" } else { "arrêtée" }, s.accounts.len(), s.characters.len(), s.world_info));

@@ -50,6 +50,11 @@ pub fn def(key: &str) -> Option<&'static ServiceDef> {
     SERVICES.iter().find(|d| d.key == key)
 }
 
+/// Serveurs de connexion que le réglage « connexion externe » laisse arrêtés (remplacés par StarCore).
+pub fn is_login(key: &str) -> bool {
+    matches!(key, "StsServer" | "AuthServer")
+}
+
 pub fn exe_path(layout: &Layout, d: &ServiceDef) -> PathBuf {
     layout.service_dir(d.key).join(d.exe)
 }

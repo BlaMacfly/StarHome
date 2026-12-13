@@ -25,6 +25,9 @@ pub struct Settings {
     pub auto_backups_kept: u32,
     /// Démarrer les services à l'ouverture du launcher.
     pub start_on_open: bool,
+    /// Connexion externe : STS (6600) et Auth (23115) de NexusForever restent arrêtés, un autre programme
+    /// (StarCore) les remplace sur les mêmes ports et la même base.
+    pub external_login: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +46,7 @@ impl Default for Settings {
             auto_backup_on_game_exit: true,
             auto_backups_kept: 10,
             start_on_open: false,
+            external_login: false,
         }
     }
 }
@@ -110,5 +114,20 @@ impl InstallState {
     }
     pub fn save(&self, path: &Path) {
         let _ = std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_without_external_login_keep_nexusforever_login() {
+        let s: Settings = serde_json::from_str(r#"{"realm_name":"Test","start_on_open":true}"#).unwrap();
+        assert!(!s.external_login);
+        assert_eq!(s.realm_name, "Test");
+        assert!(s.start_on_open);
+        let on: Settings = serde_json::from_str(r#"{"external_login":true}"#).unwrap();
+        assert!(on.external_login);
     }
 }

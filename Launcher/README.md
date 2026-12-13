@@ -37,14 +37,26 @@ Contrôle des composants → données du jeu (extraites du client si `Server\Dat
 Un service est « prêt » quand il a écrit `Application started` et que son port répond. Arrêt dans l'ordre inverse par
 Ctrl+C (le monde enregistre les joueurs), puis MariaDB par `SHUTDOWN`. Fermer la fenêtre arrête tout d'abord.
 
+## Connexion externe (StarCore)
+Réglage `external_login` (Paramètres → Développement → « Connexion externe », ou `--do login external|nexusforever`) :
+au démarrage suivant, StsServer et AuthServer de NexusForever restent arrêtés et leurs ports (6600, 23115) ne sont pas
+contrôlés, pour qu'un autre programme sur la même base (StarCore, `starcore run`) les prenne. Les 7 autres serveurs
+démarrent normalement. Les serveurs externes ne sont sondés (connexion TCP ouverte puis refermée) qu'à la fin du démarrage,
+au lancement du jeu (JOUER refusé s'ils n'écoutent pas), sur `status`/`verify` : Services les affiche « externe : en
+écoute » ou « externe : absent ». Changer le réglage pendant que le serveur tourne s'applique au prochain démarrage.
+Sans le réglage, un port 6600 ou 23115 occupé bloque le démarrage avec un message qui le mentionne.
+
 ## Ligne de commande
 - `--start` : démarre le serveur à l'ouverture ; `--quit-after N` : ferme la fenêtre après N secondes ; `--tab <onglet>`
   (`comptes`, `services`, `console`, `sauvegardes`, `parametres`, `journaux`).
 - `--do <action> [arguments]`, répétable, exécuté dans l'ordre : `start`, `stop`, `status`, `verify`, `migrate`,
   `backup [libellé]`, `restore <zip>`, `acccreate <adresse> <mdp> [Player|GameMaster|Administrator]`, `accdel <adresse>`,
-  `console <commande…>`, `restart <service>`, `extract`, `play`, `wait <secondes>` (sans fenêtre uniquement).
+  `console <commande…>`, `restart <service>`, `extract`, `login external|nexusforever` (réglage enregistré), `play`,
+  `wait <secondes>` (sans fenêtre uniquement).
 - `--headless` : pas de fenêtre ; chaque action affiche son résultat sur la sortie standard (à rediriger :
   `StarHome.exe --headless --do start --do status | Out-String`), tout est arrêté à la fin, code de sortie 1 si une action a échoué.
+  Ne jamais couper la sortie (`Select-Object -First`…) : PowerShell interromprait le launcher pendant l'arrêt et laisserait
+  MariaDB en marche (`--headless --do stop` la reprend puis l'arrête).
 
 Exemple de test d'intégration complet :
 ```powershell

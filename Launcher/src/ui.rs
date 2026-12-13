@@ -297,7 +297,9 @@ impl App {
 
     fn home(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
         let busy = snap.state.is_busy();
-        let ready = snap.services.iter().filter(|s| s.ready).count();
+        let own = snap.services.iter().filter(|s| !s.external).count();
+        let ready = snap.services.iter().filter(|s| s.ready && !s.external).count();
+        let external = snap.services.iter().any(|s| s.external);
         egui::Grid::new("composants").num_columns(2).spacing([28.0, 8.0]).show(ui, |ui| {
             ui.label(RichText::new("Client WildStar").strong());
             let ct = if snap.client.is_ok() {
@@ -314,7 +316,12 @@ impl App {
             ui.label(RichText::new(if snap.db_up { "en service" } else { "arrêtée" }).color(status_color(snap.db_up, busy)));
             ui.end_row();
             ui.label(RichText::new("Serveurs").strong());
-            ui.label(RichText::new(format!("{ready} / {} prêts", SERVICES.len())).color(status_color(ready == SERVICES.len(), busy || ready > 0)));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{ready} / {own} prêts")).color(status_color(ready == own, busy || ready > 0)));
+                if external {
+                    ui.label(RichText::new("· connexion externe (STS et Auth remplacés)").color(CYAN));
+                }
+            });
             ui.end_row();
             ui.label(RichText::new("Monde").strong());
             ui.label(if snap.world_info.is_empty() { "—".to_string() } else { snap.world_info.clone() });
@@ -417,7 +424,11 @@ impl App {
             ui.label(snap.client.dir.display().to_string());
             ui.end_row();
             ui.label("Connexion du client");
-            ui.label("127.0.0.1 (STS 6600, authentification 23115, monde 24000)");
+            ui.label(if external {
+                "127.0.0.1 (STS 6600 et authentification 23115 : serveur externe ; monde 24000)"
+            } else {
+                "127.0.0.1 (STS 6600, authentification 23115, monde 24000)"
+            });
             ui.end_row();
         });
     }
@@ -537,7 +548,15 @@ impl App {
             }
             ui.end_row();
             for s in &snap.services {
-                let (txt, col) = if s.ready {
+                let (txt, col) = if s.external {
+                    if s.ready {
+                        ("externe : en écoute", CYAN)
+                    } else if snap.state.services_up() {
+                        ("externe : absent", WARN)
+                    } else {
+                        ("externe", DIM)
+                    }
+                } else if s.ready {
                     ("prêt", OK_COLOR)
                 } else if s.running {
                     ("démarrage…", WARN)
@@ -553,7 +572,7 @@ impl App {
                 ui.label(if s.running { s.pid.to_string() } else { "—".into() });
                 ui.label(if s.running { format!("{} min", s.uptime / 60) } else { "—".into() });
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(snap.state.services_up(), egui::Button::new("Redémarrer").small()).clicked() {
+                    if ui.add_enabled(snap.state.services_up() && !s.external, egui::Button::new("Redémarrer").small()).clicked() {
                         self.send(Command::RestartService(s.key.to_string()));
                     }
                     if ui.small_button("Journal").clicked() {
@@ -735,6 +754,17 @@ impl App {
             ui.add(egui::DragValue::new(&mut s.auto_backups_kept).range(1..=100));
             ui.end_row();
         });
+        ui.add_space(8.0);
+        ui.label(RichText::new("Développement").strong().color(GOLD));
+        egui::Grid::new("p_dev").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Connexion externe");
+            ui.checkbox(&mut s.external_login, "STS (6600) et Auth (23115) de NexusForever laissés arrêtés")
+                .on_hover_text("Pour essayer StarCore : lance « starcore run », il prend ces deux ports sur la même base. StarHome démarre le reste du serveur et lance le jeu comme d'habitude.");
+            ui.end_row();
+        });
+        if s.external_login != saved.external_login && snap.state.services_up() {
+            ui.colored_label(DIM, "Pris en compte au prochain démarrage du serveur.");
+        }
         let dirty = *s != saved;
         ui.add_space(8.0);
         ui.horizontal(|ui| {

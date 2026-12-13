@@ -74,6 +74,8 @@ pub enum Command {
     RunMigrations,
     /// Réextrait les tables et cartes depuis le client (serveur arrêté).
     ExtractData,
+    /// Active ou non la connexion externe (STS et Auth remplacés par un autre programme, comme StarCore).
+    SetExternalLogin(bool),
     Verify,
     SettingsChanged(Settings),
     /// Répond quand toutes les commandes envoyées avant elle sont traitées (mode sans fenêtre, tests).
@@ -91,6 +93,8 @@ pub struct ServiceStatus {
     pub pid: u32,
     pub uptime: u64,
     pub exit_code: Option<i32>,
+    /// Remplacé par un serveur externe (connexion externe) : `ready` indique alors qu'il écoute sur son port.
+    pub external: bool,
 }
 
 #[derive(Clone, Default)]
@@ -131,9 +135,12 @@ pub fn spawn(layout: Layout, settings: Settings) -> Handles {
     let book = Arc::new(LogBook::default());
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel();
+    let external_login = settings.external_login;
     let mut o = Orchestrator {
         layout,
         settings,
+        external_login,
+        external_up: Vec::new(),
         shared: shared.clone(),
         book: book.clone(),
         cancel: cancel.clone(),
@@ -160,6 +167,10 @@ struct Orchestrator {
     game: Option<Child>,
     state: State,
     last_slow: Instant,
+    /// Connexion externe en vigueur : celle du dernier démarrage tant que les serveurs tournent, sinon le réglage.
+    external_login: bool,
+    /// Serveurs de connexion externes trouvés à l'écoute lors du dernier contrôle.
+    external_up: Vec<&'static str>,
 }
 
 impl Orchestrator {
@@ -234,6 +245,12 @@ impl Orchestrator {
         let mut list = Vec::new();
         for d in SERVICES.iter() {
             let mut st = ServiceStatus { key: d.key, label: d.label, port: d.port, ..Default::default() };
+            if self.skipped(d.key) {
+                st.external = true;
+                st.ready = self.external_up.contains(&d.key);
+                list.push(st);
+                continue;
+            }
             if let Some(r) = self.running.iter_mut().find(|r| r.key == d.key) {
                 st.running = r.alive();
                 st.exit_code = if st.running { None } else { r.exit_code() };
@@ -244,6 +261,33 @@ impl Orchestrator {
             list.push(st);
         }
         self.shared.lock().unwrap().services = list;
+    }
+
+    /// Service laissé arrêté car remplacé par un serveur externe.
+    fn skipped(&self, key: &str) -> bool {
+        self.external_login && services::is_login(key)
+    }
+
+    /// Connexion externe : regarde quels serveurs de connexion écoutent (connexion TCP ouverte puis refermée ; appelé
+    /// seulement au démarrage, au lancement du jeu et sur demande, pour ne pas encombrer les journaux de StarCore).
+    /// Renvoie les serveurs absents.
+    fn check_external(&mut self) -> Vec<&'static services::ServiceDef> {
+        let mut up = Vec::new();
+        let mut missing = Vec::new();
+        for d in SERVICES.iter().filter(|d| self.skipped(d.key)) {
+            if d.port.map(db::port_open).unwrap_or(false) {
+                up.push(d.key);
+            } else {
+                missing.push(d);
+            }
+        }
+        self.external_up = up;
+        self.publish_services();
+        missing
+    }
+
+    fn external_missing_text(missing: &[&services::ServiceDef]) -> String {
+        missing.iter().map(|d| format!("{} ({})", d.port.unwrap_or(0), d.label)).collect::<Vec<_>>().join(", ")
     }
 
     fn refresh_accounts(&mut self) {
@@ -347,6 +391,7 @@ impl Orchestrator {
         }
         self.refresh_client();
         self.refresh_backups();
+        self.publish_services();
         // base restée en marche (fermeture forcée du launcher) : on la reprend
         if self.layout.credentials_file().is_file() {
             if let Ok(creds) = DbCredentials::load_or_create(&self.layout.credentials_file()) {
@@ -502,6 +547,8 @@ impl Orchestrator {
         }
         self.cancel.store(false, Ordering::SeqCst);
         self.shared.lock().unwrap().notice = None;
+        self.external_login = self.settings.external_login;
+        self.external_up.clear();
         self.set(State::Starting, "Vérification de l'installation…", 0.02);
         let comps = self.components();
         let missing: Vec<String> = comps.iter().filter(|(_, ok)| !ok).map(|(n, _)| n.clone()).collect();
@@ -529,10 +576,12 @@ impl Orchestrator {
             }
         }
         std::thread::sleep(Duration::from_millis(300));
-        for d in SERVICES.iter() {
+        // en connexion externe, 6600 et 23115 appartiennent au serveur externe : pas de contrôle
+        for d in SERVICES.iter().filter(|d| !self.skipped(d.key)) {
             if let Some(p) = d.port {
                 if db::port_open(p) {
-                    return Err(format!("le port {p} ({}) est déjà utilisé par un autre programme", d.label));
+                    let hint = if services::is_login(d.key) { " (StarCore ? active « Connexion externe » dans Paramètres)" } else { "" };
+                    return Err(format!("le port {p} ({}) est déjà utilisé par un autre programme{hint}", d.label));
                 }
             }
         }
@@ -547,7 +596,7 @@ impl Orchestrator {
             (3, "Serveur de monde : tables du jeu et cartes", 300, 0.6, 0.98),
         ];
         for (stage, what, secs, p0, p1) in stages {
-            let defs: Vec<&'static services::ServiceDef> = SERVICES.iter().filter(|d| d.stage == stage).collect();
+            let defs: Vec<&'static services::ServiceDef> = SERVICES.iter().filter(|d| d.stage == stage && !self.skipped(d.key)).collect();
             for d in &defs {
                 self.spawn_service(d)?;
             }
@@ -555,7 +604,18 @@ impl Orchestrator {
             self.wait_ready(&keys, Duration::from_secs(secs), p0, p1, what)?;
         }
         self.publish_services();
-        self.set(State::Ready, "Serveur prêt : tu peux jouer.", 1.0);
+        if self.external_login {
+            let missing = self.check_external();
+            self.set(State::Ready, "Serveur prêt : connexion et authentification par le serveur externe (6600, 23115).", 1.0);
+            if !missing.is_empty() {
+                self.notice(format!(
+                    "Connexion externe : rien n'écoute encore sur {}. Lance StarCore (starcore run) avant de jouer.",
+                    Self::external_missing_text(&missing)
+                ));
+            }
+        } else {
+            self.set(State::Ready, "Serveur prêt : tu peux jouer.", 1.0);
+        }
         Ok(())
     }
 
@@ -573,6 +633,8 @@ impl Orchestrator {
             }
         }
         self.running.clear();
+        self.external_login = self.settings.external_login;
+        self.external_up.clear();
         self.publish_services();
     }
 
@@ -629,6 +691,15 @@ impl Orchestrator {
         }
         if self.shared.lock().unwrap().accounts.is_empty() {
             return Err("aucun compte : crée d'abord ton compte dans l'onglet Comptes".into());
+        }
+        if self.external_login {
+            let missing = self.check_external();
+            if !missing.is_empty() {
+                return Err(format!(
+                    "connexion externe activée mais rien n'écoute sur {} : lance StarCore (starcore run) ou désactive « Connexion externe » dans Paramètres",
+                    Self::external_missing_text(&missing)
+                ));
+            }
         }
         let lang = info.language(&self.settings.client_language);
         let child = client::launch(&info, &lang)?;
@@ -724,7 +795,9 @@ impl Orchestrator {
                 }
             }
             Command::RestartService(k) => {
-                if let Err(e) = self.restart_service(&k) {
+                if self.skipped(&k) {
+                    self.op_error(format!("{k} est remplacé par le serveur externe (Paramètres → Connexion externe)"));
+                } else if let Err(e) = self.restart_service(&k) {
                     self.fail(format!("redémarrage de {k} : {e}"));
                 }
             }
@@ -777,6 +850,9 @@ impl Orchestrator {
                 }
                 let comps = self.components();
                 self.shared.lock().unwrap().components = comps;
+                if self.external_login {
+                    self.check_external();
+                }
             }
             Command::Backup(label) => {
                 let prev = self.state;
@@ -864,6 +940,7 @@ impl Orchestrator {
                     || s.length_of_day != self.settings.length_of_day
                     || s.default_role != self.settings.default_role
                     || s.precache_maps != self.settings.precache_maps;
+                let login_changed = s.external_login != self.settings.external_login;
                 self.settings = s;
                 if let Err(e) = self.settings.save(&self.layout.settings_file()) {
                     self.op_error(format!("enregistrement des réglages : {e}"));
@@ -878,7 +955,28 @@ impl Orchestrator {
                 if world_changed && self.state.services_up() {
                     self.notice("Réglages enregistrés : redémarre le serveur de monde (onglet Services) pour les appliquer.");
                 }
+                if login_changed {
+                    if self.running.is_empty() {
+                        self.external_login = self.settings.external_login;
+                        self.external_up.clear();
+                        self.publish_services();
+                    } else {
+                        self.notice("Connexion externe : pris en compte au prochain démarrage du serveur (Arrêter puis Démarrer).");
+                    }
+                }
                 self.refresh_client();
+            }
+            Command::SetExternalLogin(on) => {
+                let mut s = self.settings.clone();
+                s.external_login = on;
+                self.handle(Command::SettingsChanged(s));
+                if self.running.is_empty() {
+                    self.notice(if on {
+                        "Connexion externe activée : STS (6600) et Auth (23115) de NexusForever resteront arrêtés."
+                    } else {
+                        "Connexion externe désactivée : STS et Auth de NexusForever démarrent avec le serveur."
+                    });
+                }
             }
             Command::Barrier(tx) => {
                 self.publish_services();
@@ -952,6 +1050,10 @@ impl Orchestrator {
         let commit = backup::server_commit(&self.layout);
         out.push(format!("  Serveur NexusForever : commit {}", if commit.is_empty() { "inconnu" } else { &commit }));
         out.push(format!(
+            "  Connexion : {}",
+            if self.settings.external_login { "serveur externe (STS et Auth de NexusForever laissés arrêtés)" } else { "STS et Auth de NexusForever" }
+        ));
+        out.push(format!(
             "  Runtime .NET : {}",
             if self.layout.dotnet_dir().join("dotnet.exe").is_file() { "portable (Server\\dotnet)" } else { "installation de Windows" }
         ));
@@ -989,6 +1091,11 @@ impl Orchestrator {
         out.push(String::new());
         out.push("Ports (127.0.0.1)".into());
         for d in SERVICES.iter() {
+            if let (Some(p), true) = (d.port, self.settings.external_login && services::is_login(d.key)) {
+                let open = db::port_open(p);
+                out.push(format!("  {p} {} : {}", d.label, if open { "serveur externe en écoute" } else { "libre (serveur externe non lancé)" }));
+                continue;
+            }
             if let Some(p) = d.port {
                 let ours = self.running.iter_mut().any(|r| r.key == d.key && r.alive());
                 let open = db::port_open(p);
