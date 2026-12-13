@@ -69,6 +69,14 @@ impl Layout {
     pub fn cache_dir(&self) -> PathBuf {
         self.data().join("cache")
     }
+    /// Dossier de travail de l'extraction : remplace `map` et `tbl` seulement une fois l'extraction réussie.
+    pub fn data_staging(&self) -> PathBuf {
+        self.server().join("Data.extraction")
+    }
+    /// Extracteur NexusForever.MapGenerator (tables, langues, cartes depuis les archives du client).
+    pub fn mapgen_dir(&self) -> PathBuf {
+        self.server().join("Tools").join("MapGenerator")
+    }
     pub fn mariadb_dir(&self) -> PathBuf {
         self.server().join("Database").join("mariadb")
     }

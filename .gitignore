@@ -13,6 +13,9 @@
 # ---- Binaires et fichiers produits
 /Server/bin/
 /Server/dotnet/
+/Server/Tools/
+/Server/Data.extraction/
+/Build/package/
 /Server/Database/mariadb/
 /Server/Config/my.ini
 /Launcher/target/

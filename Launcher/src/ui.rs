@@ -49,6 +49,7 @@ enum Pending {
     Restore(PathBuf, String),
     DeleteBackup(PathBuf, String),
     Migrations,
+    Extract,
     CloseWhilePlaying,
 }
 
@@ -228,7 +229,14 @@ impl eframe::App for App {
                 ui.label(if self.closing { "Fermeture : arrêt des serveurs et de la base…" } else { snap.message.as_str() });
             });
             if snap.state.is_busy() {
-                ui.add(egui::ProgressBar::new(snap.progress).animate(true));
+                ui.horizontal(|ui| {
+                    let extracting = snap.message.starts_with("Extraction");
+                    let width = ui.available_width() - if extracting { 110.0 } else { 0.0 };
+                    ui.add(egui::ProgressBar::new(snap.progress).animate(true).desired_width(width));
+                    if extracting && ui.button("Interrompre").clicked() {
+                        self.cancel.store(true, Ordering::SeqCst);
+                    }
+                });
             }
             ui.add_space(3.0);
         });
@@ -299,6 +307,9 @@ impl App {
             };
             ui.label(RichText::new(ct).color(status_color(snap.client.is_ok(), false)));
             ui.end_row();
+            ui.label(RichText::new("Données du jeu").strong());
+            ui.label(RichText::new(&snap.data_info).color(if snap.data_ready { OK_COLOR } else { WARN }));
+            ui.end_row();
             ui.label(RichText::new("Base de données").strong());
             ui.label(RichText::new(if snap.db_up { "en service" } else { "arrêtée" }).color(status_color(snap.db_up, busy)));
             ui.end_row();
@@ -362,6 +373,22 @@ impl App {
                 }
             });
         }
+        if !snap.client.is_ok() && !busy {
+            ui.add_space(10.0);
+            egui::Frame::new().fill(Color32::from_rgba_unmultiplied(60, 40, 120, 160)).inner_margin(10.0).corner_radius(6.0).show(ui, |ui| {
+                ui.label(RichText::new("Où se trouve ton client WildStar ?").strong().color(GOLD));
+                ui.label(
+                    "StarHome a besoin de ton client WildStar 1.7.8.16042 (dossier contenant Client64 et Patch) : pour lancer le jeu, \
+                     et au premier démarrage pour en extraire les cartes et les tables du serveur. Le client n'est jamais copié ni modifié.",
+                );
+                if ui.button("Choisir le dossier du client…").clicked() {
+                    if let Some(d) = rfd::FileDialog::new().set_title("Dossier du client WildStar (contient Client64 et Patch)").pick_folder() {
+                        self.settings.client_dir = d.display().to_string();
+                        self.send(Command::SettingsChanged(self.settings.clone()));
+                    }
+                }
+            });
+        }
         if snap.state == State::NotInstalled {
             ui.add_space(10.0);
             ui.colored_label(WARN, RichText::new("Composants manquants").strong());
@@ -370,7 +397,7 @@ impl App {
                     ui.colored_label(ERR, format!("• {n}"));
                 }
             }
-            ui.label("Construction : Build\\Build-Server.ps1 (serveurs) ; données : extraction NexusForever.MapGenerator dans Server\\Data.");
+            ui.label("Construction depuis les sources : Build\\Get-Sources.ps1 puis Build\\Build-Server.ps1 (voir le README).");
         }
 
         ui.add_space(14.0);
@@ -734,6 +761,14 @@ impl App {
             if ui.add_enabled(!busy && snap.state != State::Playing, egui::Button::new("Mettre à jour les bases / réimporter le monde…")).clicked() {
                 self.pending = Some(Pending::Migrations);
             }
+            let stopped = matches!(snap.state, State::Stopped | State::Error | State::NotInstalled);
+            if ui
+                .add_enabled(stopped && snap.client.is_ok(), egui::Button::new("Réextraire les données du client…"))
+                .on_disabled_hover_text("Serveur arrêté et client WildStar valide nécessaires")
+                .clicked()
+            {
+                self.pending = Some(Pending::Extract);
+            }
             if ui.button("Dossier d'installation").clicked() {
                 open_path(&self.layout.root);
             }
@@ -749,6 +784,7 @@ impl App {
         let mut keys: Vec<(String, String)> = vec![("launcher".into(), "Launcher".into())];
         keys.extend(SERVICES.iter().map(|d| (d.key.to_string(), d.label.to_string())));
         keys.push(("Migrations".into(), "Migrations des bases".into()));
+        keys.push(("MapGenerator".into(), "Extraction des données du client".into()));
         keys.push(("mariadb-error".into(), "MariaDB".into()));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Journal").strong().color(GOLD));
@@ -823,6 +859,13 @@ impl App {
                 "Lancer",
             )
                 .clone_with(Some(Command::RunMigrations)),
+            Pending::Extract => (
+                "Réextraire les données du jeu",
+                "Extraire à nouveau les tables et les cartes depuis ton client WildStar (≈ 5 min, 3,4 Go) ? Les données actuelles ne sont remplacées qu'une fois l'extraction réussie. À faire après un changement de client ou si des cartes sont abîmées."
+                    .to_string(),
+                "Extraire",
+            )
+                .clone_with(Some(Command::ExtractData)),
             Pending::CloseWhilePlaying => (
                 "Fermer StarHome",
                 "WildStar est lancé : fermer StarHome arrête le serveur et déconnecte ton personnage. Continuer ?".to_string(),

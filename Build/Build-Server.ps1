@@ -58,6 +58,12 @@ foreach ($name in $services.Keys) {
     if ($LASTEXITCODE -ne 0) { throw "échec de la publication de $name" }
 }
 
+# --- extracteur des données du client (lancé par le launcher au premier démarrage) ---
+$tools = Join-Path $Root 'Server\Tools\MapGenerator'
+Write-Host "=== publication MapGenerator"
+dotnet publish (Join-Path $Source 'NexusForever.MapGenerator\NexusForever.MapGenerator.csproj') -c $Configuration -o $tools --nologo -v minimal "-p:SolutionDir=$solutionDir" -p:UseAppHost=true
+if ($LASTEXITCODE -ne 0) { throw "échec de la publication de MapGenerator" }
+
 # --- scripts du serveur de monde (assemblages chargés depuis son dossier) -----
 $world = Join-Path $BinRoot 'WorldServer'
 foreach ($script in Get-ChildItem $Source -Directory -Filter 'NexusForever.Script.*') {

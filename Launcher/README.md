@@ -22,6 +22,7 @@ L'icône (`assets/starhome.ico`) est intégrée par `build.rs` (winresource). Im
 | `services.rs` | définition des 9 serveurs, configuration générée (`<Service>.json`, `nlog.config`), lancement, journaux, migrations |
 | `db.rs` | MariaDB : initialisation, démarrage/arrêt propre, schémas et droits, comptes, export/import |
 | `srp6.rs` | vérificateur SRP6 identique à NexusForever (tests sur vecteurs produits par le code C#) |
+| `extract.rs` | extraction des tables, langues et cartes depuis le client (NexusForever.MapGenerator) dans `Server\Data`, au premier démarrage ou sur demande |
 | `backup.rs` | sauvegardes zip vérifiées (SHA-256) des bases utilisateur + réglages, rotation, restauration |
 | `client.rs` | détection du client (version 16042, archives de langue), lancement sur 127.0.0.1 |
 | `console.rs` | console du serveur de monde (WebSocket `ws://127.0.0.1:5000/ws/commands`) |
@@ -29,7 +30,7 @@ L'icône (`assets/starhome.ico`) est intégrée par `build.rs` (winresource). Im
 | `paths.rs`, `settings.rs`, `util.rs` | disposition des dossiers, ports, réglages, identifiants, journal, utilitaires |
 
 ## Démarrage du serveur
-Contrôle des composants → MariaDB (créée au premier lancement, mots de passe aléatoires dans `UserData/db-credentials.json`)
+Contrôle des composants → données du jeu (extraites du client si `Server\Data` est vide, ≈ 5 min, dossier de travail `Server\Data.extraction` remplacé seulement en cas de succès) → MariaDB (créée au premier lancement, mots de passe aléatoires dans `UserData/db-credentials.json`)
 → bases et utilisateur → migrations si le commit du serveur ou les fichiers de `worlddb` ont changé (`UserData/install-state.json`)
 → royaume (nom, 127.0.0.1:24000) → arrêt des processus orphelins, contrôle des ports, purge des files de messages
 → étape 1 (STS, Auth, API comptes/personnages), étape 2 (Personnages, Discussion, Amis, Groupes), étape 3 (Monde).
@@ -41,7 +42,7 @@ Ctrl+C (le monde enregistre les joueurs), puis MariaDB par `SHUTDOWN`. Fermer la
   (`comptes`, `services`, `console`, `sauvegardes`, `parametres`, `journaux`).
 - `--do <action> [arguments]`, répétable, exécuté dans l'ordre : `start`, `stop`, `status`, `verify`, `migrate`,
   `backup [libellé]`, `restore <zip>`, `acccreate <adresse> <mdp> [Player|GameMaster|Administrator]`, `accdel <adresse>`,
-  `console <commande…>`, `restart <service>`, `play`, `wait <secondes>` (sans fenêtre uniquement).
+  `console <commande…>`, `restart <service>`, `extract`, `play`, `wait <secondes>` (sans fenêtre uniquement).
 - `--headless` : pas de fenêtre ; chaque action affiche son résultat sur la sortie standard (à rediriger :
   `StarHome.exe --headless --do start --do status | Out-String`), tout est arrêté à la fin, code de sortie 1 si une action a échoué.
 

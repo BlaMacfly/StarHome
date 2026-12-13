@@ -6,12 +6,13 @@ Dépôt : https://github.com/BlaMacfly/StarHome (public) — sources, scripts, p
 
 ## Lire d'abord
 1. `Documentation/01-Evaluation-et-Construction.md` — évaluation du travail initial, décisions (broker fichiers, langue, ports, branche), composants figés, résultats vérifiés.
-2. `Launcher/README.md` — launcher StarHome (Rust/egui) : modules, options de ligne de commande, tests.
+2. `Documentation/02-Package-Portable.md` — package portable (contenu, licences, extraction des données au premier démarrage, test d'installation vierge).
+3. `Launcher/README.md` — launcher StarHome (Rust/egui) : modules, options de ligne de commande, tests.
 
 ## Disposition
 - `WildStar/` : client 1.7.8.16042 (français uniquement : ClientDataFR) de l'utilisateur.
 - `nexusforever/NexusForever` : sources du serveur (branche `game_rework`, commit 65773cff, patchs de `Build/nexusforever-patches` appliqués) ; `nexusforever/worlddb` : NexusForever.WorldDatabase (commit 1873ef8).
-- `Server/bin/<Service>` : serveurs publiés (`Build/Build-Server.ps1`), `build-info.json` ; `Server/Data/{map,tbl}` : cartes et tables extraites du client ; `Server/Database/mariadb` : MariaDB 11.8 portable ; `Server/Config/my.ini` ; `Server/dotnet` (facultatif, `Build/Copy-DotnetRuntime.ps1`).
+- `Server/bin/<Service>` : serveurs publiés (`Build/Build-Server.ps1`), `build-info.json` ; `Server/Data/{map,tbl}` : cartes et tables extraites du client (par le launcher, `extract.rs`, avec `Server/Tools/MapGenerator`) ; `Server/Database/mariadb` : MariaDB 11.8 portable ; `Server/Config/my.ini` ; `Server/dotnet` (facultatif, `Build/Copy-DotnetRuntime.ps1`).
 - `UserData/` : base MariaDB (`mariadb-data`), identifiants (`db-credentials.json`), `settings.json`, `install-state.json`, files de messages (`broker`), `Sauvegardes/`.
 - `Logs/` : `launcher.log`, un journal par service (`<Service>.log`, précédent en `.prev.log`), `Migrations.log`, `mariadb-error.log`.
 - `StarHome.exe` : launcher compilé (copie de `Launcher/target/release/starhome-launcher.exe`).
@@ -29,9 +30,10 @@ Dépôt : https://github.com/BlaMacfly/StarHome (public) — sources, scripts, p
 - Messagerie Rebus sur **dossiers** (`UserData/broker`, patch 0001) : pas de RabbitMQ.
 - Patch 0002 : le client n'ayant que le français, `fr-FR.bin` remplace les tables de texte anglaises/allemandes manquantes.
 - Base monde : 28 fichiers sur 33 s'appliquent sur `game_rework` ; Shades Eve, Winterfest, Evil from the Ether, New Player Experience, Protostar Supermall exigent la branche `expedition-evil-from-the-ether` (tables `event_schedule`, `entity_script`, colonne `Offset`).
-- Construction : `Build/Build-Server.ps1` (SDK .NET 11), extraction des données : NexusForever.MapGenerator (déjà fait), images du launcher : `Build/New-LauncherAssets.ps1`.
+- Construction : `Build/Get-Sources.ps1` (commits de `Build/manifest.json`), `Build/Build-Server.ps1` (SDK .NET 11 ; serveurs + MapGenerator dans `Server/Tools`), `Build/Copy-DotnetRuntime.ps1`, images : `Build/New-LauncherAssets.ps1`.
+- Package portable : `Build/New-Package.ps1 -Zip` → `Build/package/StarHome-v<version>[.zip]` (sans client ni `Server/Data` : contrôle intégré) ; à tester par une installation vierge hors de `H:\Wilds Star` (voir `Documentation/02-Package-Portable.md`).
 
 ## Launcher
 - `Launcher/` en Rust 2024, egui/eframe 0.32, crate `mysql` pur Rust, `+crt-static`, icône via `build.rs` (winresource). Compiler : `cargo build --release` (`~/.cargo/bin` à ajouter au PATH de la session), puis copier vers `StarHome.exe` à la racine.
-- Options : `--start`, `--quit-after N`, `--tab <onglet>`, `--do <action> [args]` (répétable), `--headless` (exécute les `--do` sans fenêtre, affiche le résultat, arrête tout, code 1 si échec). Actions : `start`, `stop`, `status`, `verify`, `migrate`, `backup [libellé]`, `restore <zip>`, `acccreate <adresse> <mdp> [Player|GameMaster|Administrator]`, `accdel <adresse>`, `console <commande…>`, `restart <service>`, `play`, `wait <s>`.
+- Options : `--start`, `--quit-after N`, `--tab <onglet>`, `--do <action> [args]` (répétable), `--headless` (exécute les `--do` sans fenêtre, affiche le résultat, arrête tout, code 1 si échec). Actions : `start`, `stop`, `status`, `verify`, `migrate`, `backup [libellé]`, `restore <zip>`, `acccreate <adresse> <mdp> [Player|GameMaster|Administrator]`, `accdel <adresse>`, `console <commande…>`, `restart <service>`, `extract` (réextraction des données du client), `play`, `wait <s>`.
 - Comptes : SRP6 identique à NexusForever (`srp6.rs`, testé contre des vecteurs produits par le code C#).

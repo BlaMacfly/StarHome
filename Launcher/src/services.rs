@@ -154,7 +154,7 @@ pub fn managed_config(layout: &Layout, creds: &DbCredentials, settings: &Setting
     }
 }
 
-const NLOG_CONFIG: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+pub(crate) const NLOG_CONFIG: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <!-- Généré par StarHome à chaque démarrage : ne pas modifier. -->
 <nlog xmlns="http://www.nlog-project.org/schemas/NLog.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <targets>
@@ -230,7 +230,7 @@ impl LogBook {
 }
 
 /// Lit un flux du processus ligne à ligne : fichier journal, mémoire, et détection de « Application started ».
-fn pump<R: std::io::Read + Send + 'static>(stream: R, key: String, file: Arc<Mutex<Option<std::fs::File>>>, book: Arc<LogBook>, ready: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+pub(crate) fn pump<R: std::io::Read + Send + 'static>(stream: R, key: String, file: Arc<Mutex<Option<std::fs::File>>>, book: Arc<LogBook>, ready: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::new();
@@ -297,7 +297,7 @@ impl Running {
     }
 }
 
-fn dotnet_env(cmd: &mut Command, layout: &Layout) {
+pub(crate) fn dotnet_env(cmd: &mut Command, layout: &Layout) {
     let portable = layout.dotnet_dir();
     if portable.join("dotnet.exe").is_file() {
         cmd.env("DOTNET_ROOT", &portable);
@@ -305,7 +305,7 @@ fn dotnet_env(cmd: &mut Command, layout: &Layout) {
     cmd.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1").env("DOTNET_NOLOGO", "1");
 }
 
-fn open_log(layout: &Layout, key: &str) -> Option<std::fs::File> {
+pub(crate) fn open_log(layout: &Layout, key: &str) -> Option<std::fs::File> {
     let _ = std::fs::create_dir_all(layout.logs());
     let path = layout.logs().join(format!("{key}.log"));
     if path.exists() {

@@ -5,6 +5,7 @@ mod backup;
 mod client;
 mod console;
 mod db;
+mod extract;
 mod orchestrator;
 mod paths;
 mod process;
@@ -51,6 +52,7 @@ fn to_command(a: &[String]) -> Option<Command> {
         "restore" => Command::Restore(arg(1)?.into()),
         "verify" => Command::Verify,
         "migrate" => Command::RunMigrations,
+        "extract" => Command::ExtractData,
         "refresh" | "status" => Command::Refresh,
         "acccreate" => Command::CreateAccount { email: arg(1)?, password: arg(2)?, role: db::role_id(&arg(3).unwrap_or_else(|| "Administrator".into())) },
         "accdel" => Command::DeleteAccountByEmail(arg(1)?),

@@ -1,6 +1,7 @@
 //! Orchestrateur : machine à états et thread de pilotage. L'interface envoie des `Command`, lit un `Snapshot`.
 //!
-//! Démarrage : contrôle de l'installation → MariaDB (initialisée au premier lancement) → bases et droits →
+//! Démarrage : contrôle de l'installation → données du jeu (extraites du client au premier lancement) →
+//! MariaDB (initialisée au premier lancement) → bases et droits →
 //! migrations si le serveur ou la base monde ont changé → royaume → configurations → étape 1 (STS, Auth, API),
 //! étape 2 (Personnages, Discussion, Amis, Groupes : abonnés aux messages), étape 3 (Monde).
 
@@ -8,6 +9,7 @@ use crate::backup::{self, BackupInfo};
 use crate::client::{self, ClientInfo};
 use crate::console::ConsoleLine;
 use crate::db::{self, Account, CharacterRow, MariaDb};
+use crate::extract::{self, DataStatus};
 use crate::paths::{self, Layout};
 use crate::services::{self, LogBook, Running, SERVICES};
 use crate::settings::{DbCredentials, InstallState, Settings};
@@ -70,6 +72,8 @@ pub enum Command {
     DeleteBackup(PathBuf),
     Console(String),
     RunMigrations,
+    /// Réextrait les tables et cartes depuis le client (serveur arrêté).
+    ExtractData,
     Verify,
     SettingsChanged(Settings),
     /// Répond quand toutes les commandes envoyées avant elle sont traitées (mode sans fenêtre, tests).
@@ -107,6 +111,8 @@ pub struct Snapshot {
     pub report_fresh: bool,
     pub components: Vec<(String, bool)>,
     pub world_info: String,
+    pub data_ready: bool,
+    pub data_info: String,
     pub online: u32,
     pub build: String,
     pub finished: bool,
@@ -267,6 +273,44 @@ impl Orchestrator {
     fn refresh_client(&self) {
         let info = client::probe(&client::client_dir(&self.layout, &self.settings));
         self.shared.lock().unwrap().client = info;
+        self.refresh_data();
+    }
+
+    fn refresh_data(&self) {
+        let st = DataStatus::read(&self.layout);
+        let info = if st.ready() {
+            st.describe()
+        } else if extract::mapgen_exe(&self.layout).is_file() {
+            "à extraire du client au premier démarrage (≈ 5 min, une seule fois)".into()
+        } else {
+            "absentes (Server\\Data)".into()
+        };
+        let mut s = self.shared.lock().unwrap();
+        s.data_ready = st.ready();
+        s.data_info = info;
+    }
+
+    /// État au repos : installation incomplète si un composant manque, sinon arrêté.
+    fn idle_state(&self) -> State {
+        if self.components().iter().any(|(_, ok)| !ok) { State::NotInstalled } else { State::Stopped }
+    }
+
+    /// Extraction des tables et cartes depuis le client (NexusForever.MapGenerator), progression entre p0 et p1.
+    fn extract_data(&mut self, state: State, p0: f32, p1: f32) -> Result<(), String> {
+        let info = client::probe(&client::client_dir(&self.layout, &self.settings));
+        self.shared.lock().unwrap().client = info.clone();
+        self.set(state, "Extraction des données du client (une seule fois, ≈ 5 min)…", p0);
+        let shared = self.shared.clone();
+        let r = extract::run(&self.layout, &info, &self.book, self.job.as_ref(), &self.cancel, |f, msg| {
+            let mut s = shared.lock().unwrap();
+            s.state = state;
+            s.message = msg;
+            s.progress = p0 + (p1 - p0) * f;
+        });
+        self.refresh_data();
+        let st = r?;
+        self.notice(format!("Données du jeu extraites du client : {}.", st.describe()));
+        Ok(())
     }
 
     // ------------------------------------------------------------ installation
@@ -279,10 +323,15 @@ impl Orchestrator {
         }
         c.push(("Outil de migration des bases".into(), l.service_dir(services::MIGRATIONS_DIR).join(services::MIGRATIONS_EXE).is_file()));
         c.push(("MariaDB portable".into(), l.mariadb_bin().join("mariadbd.exe").is_file()));
-        c.push((format!("Cartes extraites ({} fichiers .nfmap)", crate::util::dir_file_count(&l.map_dir(), "nfmap")), crate::util::dir_file_count(&l.map_dir(), "nfmap") > 0));
-        let tbl = crate::util::dir_file_count(&l.tbl_dir(), "tbl");
-        let bins = crate::util::dir_file_count(&l.tbl_dir(), "bin");
-        c.push((format!("Tables du jeu ({tbl} .tbl, {bins} langue(s))"), tbl > 0 && bins > 0));
+        let data = DataStatus::read(l);
+        let mapgen = extract::mapgen_exe(l).is_file();
+        c.push(if data.ready() {
+            (format!("Données du jeu ({})", data.describe()), true)
+        } else if mapgen {
+            ("Données du jeu : extraites du client au premier démarrage (≈ 5 min, 3,4 Go)".into(), true)
+        } else {
+            ("Données du jeu (Server\\Data) ou extracteur (Server\\Tools\\MapGenerator)".into(), false)
+        });
         c.push(("Base monde (worlddb)".into(), l.worlddb().is_dir()));
         c
     }
@@ -459,6 +508,12 @@ impl Orchestrator {
         self.shared.lock().unwrap().components = comps;
         if !missing.is_empty() {
             return Err(format!("composants manquants : {}", missing.join(" ; ")));
+        }
+        if !DataStatus::read(&self.layout).ready() {
+            // premier démarrage d'un package : phase à part, la progression repart ensuite de zéro
+            self.extract_data(State::Starting, 0.0, 1.0)?;
+            let comps = self.components();
+            self.shared.lock().unwrap().components = comps;
         }
         self.set(State::Starting, "Démarrage de la base de données…", 0.06);
         let db = self.ensure_db()?;
@@ -775,6 +830,26 @@ impl Orchestrator {
                         }
                     }
                     Ok(()) => self.set(State::Stopped, "Bases à jour.", 0.0),
+                }
+            }
+            Command::ExtractData => {
+                if self.state.services_up() || self.game_running() {
+                    self.op_error("arrête d'abord le serveur : les serveurs lisent ces données");
+                } else {
+                    self.cancel.store(false, Ordering::SeqCst);
+                    match self.extract_data(State::Busy, 0.0, 1.0) {
+                        Ok(()) => {
+                            let idle = self.idle_state();
+                            self.set(idle, "Données du jeu extraites.", 0.0);
+                        }
+                        Err(e) if self.cancel.load(Ordering::SeqCst) => {
+                            let idle = self.idle_state();
+                            self.set(idle, format!("Extraction interrompue ({e})."), 0.0);
+                        }
+                        Err(e) => self.fail(format!("extraction des données : {e}")),
+                    }
+                    let comps = self.components();
+                    self.shared.lock().unwrap().components = comps;
                 }
             }
             Command::Verify => {

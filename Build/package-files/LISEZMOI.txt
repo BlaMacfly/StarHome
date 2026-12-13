@@ -1,0 +1,20 @@
+﻿StarHome — ton serveur WildStar personnel
+==========================================
+
+1. Décompresse ce dossier sur ton disque (pas dans Program Files ; prévois 5 Go libres).
+2. Place ton client WildStar 1.7.8.16042 dans le sous-dossier WildStar\ (il doit contenir
+   Client64\ et Patch\), ou indique son emplacement au premier lancement.
+3. Ouvre StarHome.exe, crée ton compte dans l'onglet Comptes, puis clique sur JOUER.
+
+Le premier démarrage extrait les cartes et les tables du serveur depuis ton client
+(environ 5 minutes, 3,4 Go, une seule fois), puis prépare la base de données.
+
+Le client WildStar n'est pas inclus : il faut le tien. Rien n'est envoyé sur Internet :
+le serveur n'écoute que sur ton PC (127.0.0.1).
+
+Windows peut afficher « Éditeur inconnu » : « Informations complémentaires »,
+puis « Exécuter quand même ».
+
+Mode d'emploi : Documentation\Manuel-Utilisateur.md
+Licences et sources : LICENCES\SOURCES.md
+Projet : https://github.com/BlaMacfly/StarHome
