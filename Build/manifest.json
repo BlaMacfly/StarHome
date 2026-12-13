@@ -1,0 +1,24 @@
+{
+    "description":  "Composants externes figés de StarHome : mettre à jour = changer le commit ici, reconstruire (Build-Server.ps1), retester.",
+    "nexusforever":  {
+                         "url":  "https://github.com/NexusForever/NexusForever.git",
+                         "branch":  "game_rework",
+                         "commit":  "65773cff3afdc14a5c00e068260d021d0d46608d",
+                         "path":  "nexusforever/NexusForever"
+                     },
+    "worlddb":  {
+                    "url":  "https://github.com/NexusForever/NexusForever.WorldDatabase.git",
+                    "branch":  "master",
+                    "commit":  "1873ef8c24d77ea213559e3cc3af56791becddf5",
+                    "path":  "nexusforever/worlddb"
+                },
+    "mariadb":  {
+                    "version":  "11.8.9",
+                    "path":  "Server/Database/mariadb",
+                    "note":  "binaires Windows x64 officiels (sans le dossier include)"
+                },
+    "dotnet":  {
+                   "sdk":  "11.0.101",
+                   "runtime":  "11.0.1"
+               }
+}

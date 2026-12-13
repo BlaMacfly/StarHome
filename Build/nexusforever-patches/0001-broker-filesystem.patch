@@ -1,0 +1,157 @@
+diff --git a/Source/NexusForever.Network.Internal/ServiceCollectionExtensions.cs b/Source/NexusForever.Network.Internal/ServiceCollectionExtensions.cs
+index af0abd25..afc0348a 100644
+--- a/Source/NexusForever.Network.Internal/ServiceCollectionExtensions.cs
++++ b/Source/NexusForever.Network.Internal/ServiceCollectionExtensions.cs
+@@ -1,7 +1,9 @@
+ ﻿using Microsoft.Extensions.DependencyInjection;
+ using NexusForever.Network.Internal.Configuration;
+ using NexusForever.Network.Internal.Static;
++using NexusForever.Network.Internal.Subscription;
+ using Rebus.Config;
++using Rebus.Transport.FileSystem;
+ 
+ namespace NexusForever.Network.Internal
+ {
+@@ -9,22 +11,35 @@ namespace NexusForever.Network.Internal
+     {
+         public static IServiceCollection AddNetworkInternalBroker(this IServiceCollection sc, BrokerConfig config)
+         {
+-            sc.AddRebus(b => b.Transport(t =>
++            sc.AddRebus(b =>
+             {
+-                switch (config.Broker)
++                b.Transport(t =>
+                 {
+-                    /*case BrokerProvider.InMemory:
++                    switch (config.Broker)
+                     {
+-                        t.UseInMemoryTransport()
+-                    }*/
+-                    case BrokerProvider.RabbitMQ:
+-                        t.UseRabbitMq(config.ConnectionString, config.InputQueue);
+-                        break;
+-                    case BrokerProvider.AzureServiceBus:
+-                        t.UseAzureServiceBus(config.ConnectionString, config.InputQueue);
+-                        break;
+-                }
+-            }));
++                        /*case BrokerProvider.InMemory:
++                        {
++                            t.UseInMemoryTransport()
++                        }*/
++                        case BrokerProvider.RabbitMQ:
++                            t.UseRabbitMq(config.ConnectionString, config.InputQueue);
++                            break;
++                        case BrokerProvider.AzureServiceBus:
++                            t.UseAzureServiceBus(config.ConnectionString, config.InputQueue);
++                            break;
++                        case BrokerProvider.FileSystem:
++                            t.UseFileSystem(config.ConnectionString, config.InputQueue);
++                            break;
++                    }
++                });
++
++                // le transport fichiers n'a pas de diffusion native : abonnements centralisés dans le même dossier
++                if (config.Broker == BrokerProvider.FileSystem)
++                    b.Subscriptions(s => s.Register(_ => new DirectorySubscriptionStorage(
++                        Path.Combine(config.ConnectionString, "_subscriptions"))));
++
++                return b;
++            });
+ 
+             sc.AddTransient<IInternalMessagePublisher, RebusMessagePublisher>();
+ 
+diff --git a/Source/NexusForever.Network.Internal/Static/BrokerProvider.cs b/Source/NexusForever.Network.Internal/Static/BrokerProvider.cs
+index a132b364..8f71296b 100644
+--- a/Source/NexusForever.Network.Internal/Static/BrokerProvider.cs
++++ b/Source/NexusForever.Network.Internal/Static/BrokerProvider.cs
+@@ -5,5 +5,10 @@
+         InMemory,
+         RabbitMQ,
+         AzureServiceBus,
++        /// <summary>
++        /// Dossier local partagé entre les processus d'une même machine (HomeCraft Edition WildStar) :
++        /// aucune dépendance à RabbitMQ ni à Erlang. ConnectionString = dossier racine des files.
++        /// </summary>
++        FileSystem,
+     }
+ }
+diff --git a/Source/NexusForever.Network.Internal/Subscription/DirectorySubscriptionStorage.cs b/Source/NexusForever.Network.Internal/Subscription/DirectorySubscriptionStorage.cs
+new file mode 100644
+index 00000000..c565140f
+--- /dev/null
++++ b/Source/NexusForever.Network.Internal/Subscription/DirectorySubscriptionStorage.cs
+@@ -0,0 +1,73 @@
++using Rebus.Subscriptions;
++
++namespace NexusForever.Network.Internal.Subscription
++{
++    /// <summary>
++    /// Abonnements Rebus centralisés dans un dossier : un sous-dossier par sujet, un fichier vide par abonné.
++    /// La création et la suppression de fichiers sont atomiques, ce qui permet à plusieurs processus
++    /// (serveurs de monde, de discussion, de groupe…) de s'abonner en même temps sans verrou partagé.
++    /// </summary>
++    public sealed class DirectorySubscriptionStorage : ISubscriptionStorage
++    {
++        private readonly string baseDirectory;
++
++        public DirectorySubscriptionStorage(string baseDirectory)
++        {
++            this.baseDirectory = baseDirectory;
++            Directory.CreateDirectory(baseDirectory);
++        }
++
++        public bool IsCentralized => true;
++
++        public Task<IReadOnlyList<string>> GetSubscriberAddresses(string topic)
++        {
++            string topicDirectory = GetTopicDirectory(topic);
++            if (!Directory.Exists(topicDirectory))
++                return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
++
++            IReadOnlyList<string> addresses = Directory.GetFiles(topicDirectory)
++                .Select(f => Uri.UnescapeDataString(Path.GetFileName(f)))
++                .ToList();
++            return Task.FromResult(addresses);
++        }
++
++        public Task RegisterSubscriber(string topic, string subscriberAddress)
++        {
++            string topicDirectory = GetTopicDirectory(topic);
++            Directory.CreateDirectory(topicDirectory);
++
++            string path = Path.Combine(topicDirectory, Uri.EscapeDataString(subscriberAddress));
++            try
++            {
++                using (new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
++                {
++                }
++            }
++            catch (IOException) when (File.Exists(path))
++            {
++                // déjà abonné par un autre processus au même instant
++            }
++
++            return Task.CompletedTask;
++        }
++
++        public Task UnregisterSubscriber(string topic, string subscriberAddress)
++        {
++            string path = Path.Combine(GetTopicDirectory(topic), Uri.EscapeDataString(subscriberAddress));
++            try
++            {
++                File.Delete(path);
++            }
++            catch (IOException)
++            {
++            }
++
++            return Task.CompletedTask;
++        }
++
++        private string GetTopicDirectory(string topic)
++        {
++            return Path.Combine(baseDirectory, Uri.EscapeDataString(topic));
++        }
++    }
++}

@@ -1,0 +1,22 @@
+# ---- Jamais versionné : client WildStar, données qui en dérivent, données personnelles
+/WildStar/
+/Server/Data/
+/UserData/
+/Logs/
+
+# ---- Sources tierces récupérées par Build/Get-Sources.ps1 (nos modifications : Build/nexusforever-patches)
+/nexusforever/
+
+# ---- Binaires et fichiers produits
+/Server/bin/
+/Server/dotnet/
+/Server/Database/mariadb/
+/Server/Config/my.ini
+/Launcher/target/
+/StarHome.exe
+/Build/build-server.log
+
+# ---- Divers
+*.log
+Thumbs.db
+desktop.ini

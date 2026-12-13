@@ -1,0 +1,41 @@
+diff --git a/Source/NexusForever.GameTable/GameTableManager.cs b/Source/NexusForever.GameTable/GameTableManager.cs
+index 9f9efd6f..eb2e46a6 100644
+--- a/Source/NexusForever.GameTable/GameTableManager.cs
++++ b/Source/NexusForever.GameTable/GameTableManager.cs
+@@ -788,6 +788,8 @@ namespace NexusForever.GameTable
+                 throw;
+             }
+ 
++            ApplyTextTableFallback();
++
+             log.Info($"Loaded GameTables in {sw.ElapsedMilliseconds}ms.");
+         }
+ 
+@@ -906,6 +908,27 @@ namespace NexusForever.GameTable
+         }
+ 
+ 
++        /// <summary>
++        /// Un client localisé n'embarque que sa propre langue (ex. ClientDataFR seul) : les tables de texte absentes
++        /// reprennent la première disponible, sinon le serveur échouerait sur TextEnglish (noms de zones, créatures…).
++        /// </summary>
++        private void ApplyTextTableFallback()
++        {
++            TextTable available = TextEnglish ?? TextFrench ?? TextGerman;
++            if (available == null)
++                return;
++
++            if (TextEnglish == null)
++            {
++                log.Warn("en-US.bin absent : la table de texte anglaise reprend une autre langue du client.");
++                TextEnglish = available;
++            }
++            if (TextFrench == null)
++                TextFrench = available;
++            if (TextGerman == null)
++                TextGerman = available;
++        }
++
+         /// <summary>
+         /// Return the <see cref="TextTable"/> for the specified <see cref="Game.Static.Language"/>.
+         /// </summary>
