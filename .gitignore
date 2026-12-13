@@ -7,6 +7,9 @@
 # ---- Sources tierces récupérées par Build/Get-Sources.ps1 (nos modifications : Build/nexusforever-patches)
 /nexusforever/
 
+# ---- Projet voisin avec son propre dépôt (github.com/BlaMacfly/StarCore)
+/StarCore/
+
 # ---- Binaires et fichiers produits
 /Server/bin/
 /Server/dotnet/

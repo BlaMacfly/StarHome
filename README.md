@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="Launcher/assets/logo-256.png" alt="Logo StarHome" width="200">
+</p>
+
 # StarHome
 
 Launcher Windows pour héberger **son propre serveur WildStar** sur son PC, en un clic, à partir de
