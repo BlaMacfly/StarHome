@@ -319,7 +319,13 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{ready} / {own} prêts")).color(status_color(ready == own, busy || ready > 0)));
                 if external {
-                    ui.label(RichText::new("· connexion externe (STS et Auth remplacés)").color(CYAN));
+                    let ext: Vec<_> = snap.services.iter().filter(|s| s.external).collect();
+                    if ext.iter().all(|s| s.ready) {
+                        let owner = ext.first().map(|s| s.owner.as_str()).filter(|o| !o.is_empty()).unwrap_or("serveur externe");
+                        ui.label(RichText::new(format!("· connexion externe : {owner} à l'écoute")).color(CYAN));
+                    } else {
+                        ui.label(RichText::new("· connexion externe : en attente de StarCore (6600, 23115)").color(WARN));
+                    }
                 }
             });
             ui.end_row();
@@ -548,28 +554,28 @@ impl App {
             }
             ui.end_row();
             for s in &snap.services {
-                let (txt, col) = if s.external {
+                let (txt, col): (String, Color32) = if s.external {
                     if s.ready {
-                        ("externe : en écoute", CYAN)
+                        (format!("externe : {}", if s.owner.is_empty() { "en écoute" } else { &s.owner }), CYAN)
                     } else if snap.state.services_up() {
-                        ("externe : absent", WARN)
+                        ("externe : absent".into(), WARN)
                     } else {
-                        ("externe", DIM)
+                        ("externe : absent".into(), DIM)
                     }
                 } else if s.ready {
-                    ("prêt", OK_COLOR)
+                    ("prêt".into(), OK_COLOR)
                 } else if s.running {
-                    ("démarrage…", WARN)
+                    ("démarrage…".into(), WARN)
                 } else if s.exit_code.is_some() {
-                    ("arrêté (erreur)", ERR)
+                    ("arrêté (erreur)".into(), ERR)
                 } else {
-                    ("arrêté", DIM)
+                    ("arrêté".into(), DIM)
                 };
                 status_dot(ui, col);
                 ui.label(RichText::new(s.label).strong()).on_hover_text(s.key);
                 ui.colored_label(col, txt);
                 ui.label(s.port.map(|p| p.to_string()).unwrap_or_else(|| "—".into()));
-                ui.label(if s.running { s.pid.to_string() } else { "—".into() });
+                ui.label(if s.running || (s.external && s.ready && s.pid != 0) { s.pid.to_string() } else { "—".into() });
                 ui.label(if s.running { format!("{} min", s.uptime / 60) } else { "—".into() });
                 ui.horizontal(|ui| {
                     if ui.add_enabled(snap.state.services_up() && !s.external, egui::Button::new("Redémarrer").small()).clicked() {

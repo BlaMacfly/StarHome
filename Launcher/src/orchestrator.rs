@@ -93,8 +93,11 @@ pub struct ServiceStatus {
     pub pid: u32,
     pub uptime: u64,
     pub exit_code: Option<i32>,
-    /// Remplacé par un serveur externe (connexion externe) : `ready` indique alors qu'il écoute sur son port.
+    /// Remplacé par un serveur externe (connexion externe) : `ready` indique alors qu'un programme écoute sur son
+    /// port (`pid`, `owner`).
     pub external: bool,
+    /// Connexion externe : exécutable du programme à l'écoute (par exemple « starcore.exe »).
+    pub owner: String,
 }
 
 #[derive(Clone, Default)]
@@ -150,6 +153,7 @@ pub fn spawn(layout: Layout, settings: Settings) -> Handles {
         game: None,
         state: State::Stopped,
         last_slow: Instant::now() - Duration::from_secs(60),
+        last_external: Instant::now() - Duration::from_secs(60),
     };
     let thread = std::thread::Builder::new().name("orchestrateur".into()).spawn(move || o.run(rx)).expect("thread orchestrateur");
     Handles { shared, book, tx, cancel, thread }
@@ -169,8 +173,9 @@ struct Orchestrator {
     last_slow: Instant,
     /// Connexion externe en vigueur : celle du dernier démarrage tant que les serveurs tournent, sinon le réglage.
     external_login: bool,
-    /// Serveurs de connexion externes trouvés à l'écoute lors du dernier contrôle.
-    external_up: Vec<&'static str>,
+    /// Serveurs de connexion externes à l'écoute : clé du service remplacé, pid et exécutable du programme.
+    external_up: Vec<(&'static str, u32, String)>,
+    last_external: Instant,
 }
 
 impl Orchestrator {
@@ -247,7 +252,11 @@ impl Orchestrator {
             let mut st = ServiceStatus { key: d.key, label: d.label, port: d.port, ..Default::default() };
             if self.skipped(d.key) {
                 st.external = true;
-                st.ready = self.external_up.contains(&d.key);
+                if let Some((_, pid, owner)) = self.external_up.iter().find(|(k, _, _)| *k == d.key) {
+                    st.ready = true;
+                    st.pid = *pid;
+                    st.owner = owner.clone();
+                }
                 list.push(st);
                 continue;
             }
@@ -268,22 +277,62 @@ impl Orchestrator {
         self.external_login && services::is_login(key)
     }
 
-    /// Connexion externe : regarde quels serveurs de connexion écoutent (connexion TCP ouverte puis refermée ; appelé
-    /// seulement au démarrage, au lancement du jeu et sur demande, pour ne pas encombrer les journaux de StarCore).
-    /// Renvoie les serveurs absents.
+    /// Connexion externe : quels programmes écoutent sur les ports des serveurs remplacés, d'après la table TCP de
+    /// Windows (aucune connexion vers StarCore, donc rien dans ses journaux : appelé toutes les 2 s par `tick`).
+    /// Si la table est illisible, repli sur une connexion d'essai. Renvoie les serveurs absents.
     fn check_external(&mut self) -> Vec<&'static services::ServiceDef> {
+        let listeners = crate::process::tcp_listeners();
         let mut up = Vec::new();
         let mut missing = Vec::new();
         for d in SERVICES.iter().filter(|d| self.skipped(d.key)) {
-            if d.port.map(db::port_open).unwrap_or(false) {
-                up.push(d.key);
-            } else {
-                missing.push(d);
+            let Some(port) = d.port else { continue };
+            let found = match &listeners {
+                Some(l) => l.iter().find(|(p, _)| *p == port).map(|(_, pid)| *pid),
+                None => db::port_open(port).then_some(0),
+            };
+            match found {
+                Some(pid) => {
+                    // nom de l'exécutable gardé tant que le même processus écoute
+                    let owner = match self.external_up.iter().find(|(k, p, _)| *k == d.key && *p == pid) {
+                        Some((_, _, n)) => n.clone(),
+                        None => crate::process::process_name(pid).unwrap_or_default(),
+                    };
+                    up.push((d.key, pid, owner));
+                }
+                None => missing.push(d),
             }
         }
-        self.external_up = up;
-        self.publish_services();
+        if up != self.external_up {
+            self.external_up = up;
+            self.publish_services();
+        }
         missing
+    }
+
+    /// Suivi en direct de la connexion externe : journalise les changements et prévient quand StarCore arrive ou
+    /// disparaît pendant que le serveur tourne.
+    fn watch_external(&mut self) {
+        let expected = SERVICES.iter().filter(|d| self.skipped(d.key)).count();
+        if expected == 0 {
+            return;
+        }
+        let before: Vec<(&'static str, u32)> = self.external_up.iter().map(|(k, p, _)| (*k, *p)).collect();
+        let missing = self.check_external();
+        let after: Vec<(&'static str, u32)> = self.external_up.iter().map(|(k, p, _)| (*k, *p)).collect();
+        if before == after {
+            return;
+        }
+        let who: Vec<String> = self.external_up.iter().map(|(k, p, n)| format!("{k} : {} (pid {p})", if n.is_empty() { "?" } else { n })).collect();
+        log(format!("connexion externe : {}", if who.is_empty() { "plus aucun programme à l'écoute".to_string() } else { who.join(", ") }));
+        if !self.state.services_up() {
+            return;
+        }
+        if missing.is_empty() {
+            let owner = self.external_up.first().map(|(_, _, n)| n.clone()).unwrap_or_default();
+            self.notice(format!("Connexion externe : {} écoute sur 6600 et 23115, tu peux jouer.", if owner.is_empty() { "le serveur externe" } else { &owner }));
+        } else if before.len() == expected {
+            self.notice(format!("Connexion externe : plus rien n'écoute sur {} (StarCore arrêté ?).", Self::external_missing_text(&missing)));
+        }
     }
 
     fn external_missing_text(missing: &[&services::ServiceDef]) -> String {
@@ -748,6 +797,10 @@ impl Orchestrator {
                 }
             }
         }
+        if self.external_login && self.last_external.elapsed() >= Duration::from_secs(2) {
+            self.last_external = Instant::now();
+            self.watch_external();
+        }
         if self.last_slow.elapsed() > Duration::from_secs(8) {
             self.last_slow = Instant::now();
             if self.db.is_some() {
@@ -1090,10 +1143,14 @@ impl Orchestrator {
         }
         out.push(String::new());
         out.push("Ports (127.0.0.1)".into());
+        self.check_external();
         for d in SERVICES.iter() {
-            if let (Some(p), true) = (d.port, self.settings.external_login && services::is_login(d.key)) {
-                let open = db::port_open(p);
-                out.push(format!("  {p} {} : {}", d.label, if open { "serveur externe en écoute" } else { "libre (serveur externe non lancé)" }));
+            if let (Some(p), true) = (d.port, self.skipped(d.key)) {
+                let state = match self.external_up.iter().find(|(k, _, _)| *k == d.key) {
+                    Some((_, pid, n)) => format!("serveur externe en écoute ({}, pid {pid})", if n.is_empty() { "?" } else { n }),
+                    None => "libre (serveur externe non lancé)".to_string(),
+                };
+                out.push(format!("  {p} {} : {state}", d.label));
                 continue;
             }
             if let Some(p) = d.port {

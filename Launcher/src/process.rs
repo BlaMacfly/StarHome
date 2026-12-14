@@ -1,10 +1,14 @@
 //! Processus Windows : recherche par chemin d'exécutable, arrêt forcé, Ctrl+C envoyé à la console (cachée) d'un
-//! serveur .NET pour un arrêt propre, et objet de travail (job) qui ferme les serveurs si le launcher disparaît.
+//! serveur .NET pour un arrêt propre, objet de travail (job) qui ferme les serveurs si le launcher disparaît, et ports TCP
+//! en écoute lus dans la table de Windows (sans se connecter).
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
 use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::JobObjects::{
@@ -129,5 +133,90 @@ impl Drop for Job {
         unsafe {
             CloseHandle(self.0);
         }
+    }
+}
+
+/// Nom de l'exécutable d'un processus (par exemple « starcore.exe »), s'il est lisible.
+pub fn process_name(pid: u32) -> Option<String> {
+    image_path(pid).and_then(|p| Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+const AF_INET: u32 = 2;
+const AF_INET6: u32 = 23;
+const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+/// Table des écoutes TCP d'une famille d'adresses, dans un tampon aligné sur 8 octets.
+fn tcp_listener_table(af: u32) -> Option<Vec<u64>> {
+    let mut size: u32 = 0;
+    let mut buf: Vec<u64> = Vec::new();
+    // la table peut grandir entre l'appel qui donne la taille et celui qui la remplit
+    for _ in 0..5 {
+        let p = if buf.is_empty() { std::ptr::null_mut() } else { buf.as_mut_ptr().cast() };
+        let r = unsafe { GetExtendedTcpTable(p, &mut size, 0, af, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+        match r {
+            0 if !buf.is_empty() => return Some(buf),
+            0 | ERROR_INSUFFICIENT_BUFFER => buf = vec![0u64; (size as usize).div_ceil(8) + 1],
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Lignes d'une table « en-tête u32 + lignes » contenues dans `buf`, après contrôle de la taille.
+fn table_rows<R: Copy>(buf: &[u64], rows_offset: usize) -> Vec<R> {
+    let bytes = buf.len() * 8;
+    if bytes < 4 {
+        return Vec::new();
+    }
+    let n = unsafe { *(buf.as_ptr() as *const u32) } as usize;
+    if rows_offset + n * std::mem::size_of::<R>() > bytes {
+        return Vec::new();
+    }
+    let first = unsafe { (buf.as_ptr() as *const u8).add(rows_offset) as *const R };
+    (0..n).map(|i| unsafe { *first.add(i) }).collect()
+}
+
+/// Port d'une table TCP de Windows : 16 bits de poids faible, dans l'ordre du réseau.
+fn table_port(dw: u32) -> u16 {
+    u16::from_be((dw & 0xffff) as u16)
+}
+
+/// Ports TCP en écoute (IPv4 et IPv6) avec le processus qui les tient, lus dans la table de Windows
+/// (GetExtendedTcpTable) : aucune connexion n'est ouverte vers le programme. `None` si la table IPv4 est illisible.
+pub fn tcp_listeners() -> Option<Vec<(u16, u32)>> {
+    let v4 = tcp_listener_table(AF_INET)?;
+    let mut out: Vec<(u16, u32)> = table_rows::<MIB_TCPROW_OWNER_PID>(&v4, std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table))
+        .into_iter()
+        .map(|r| (table_port(r.dwLocalPort), r.dwOwningPid))
+        .collect();
+    if let Some(v6) = tcp_listener_table(AF_INET6) {
+        out.extend(
+            table_rows::<MIB_TCP6ROW_OWNER_PID>(&v6, std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table))
+                .into_iter()
+                .map(|r| (table_port(r.dwLocalPort), r.dwOwningPid)),
+        );
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listeners_include_our_own_socket_with_our_pid() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let all = tcp_listeners().expect("table TCP lisible");
+        assert!(all.contains(&(port, std::process::id())), "port {port} absent de {} écoutes", all.len());
+        drop(l);
+        let after = tcp_listeners().unwrap();
+        assert!(!after.iter().any(|(p, pid)| *p == port && *pid == std::process::id()));
+    }
+
+    #[test]
+    fn own_process_name_is_readable() {
+        let name = process_name(std::process::id()).unwrap().to_lowercase();
+        assert!(name.ends_with(".exe"), "{name}");
     }
 }

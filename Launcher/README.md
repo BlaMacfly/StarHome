@@ -26,7 +26,7 @@ L'icône (`assets/starhome.ico`) est intégrée par `build.rs` (winresource). Im
 | `backup.rs` | sauvegardes zip vérifiées (SHA-256) des bases utilisateur + réglages, rotation, restauration |
 | `client.rs` | détection du client (version 16042, archives de langue), lancement sur 127.0.0.1 |
 | `console.rs` | console du serveur de monde (WebSocket `ws://127.0.0.1:5000/ws/commands`) |
-| `process.rs` | recherche de processus par chemin, Ctrl+C vers une console cachée (arrêt propre .NET), job « fermeture = arrêt » |
+| `process.rs` | recherche de processus par chemin, Ctrl+C vers une console cachée (arrêt propre .NET), job « fermeture = arrêt », ports TCP en écoute et leur processus (table de Windows) |
 | `paths.rs`, `settings.rs`, `util.rs` | disposition des dossiers, ports, réglages, identifiants, journal, utilitaires |
 
 ## Démarrage du serveur
@@ -41,9 +41,12 @@ Ctrl+C (le monde enregistre les joueurs), puis MariaDB par `SHUTDOWN`. Fermer la
 Réglage `external_login` (Paramètres → Développement → « Connexion externe », ou `--do login external|nexusforever`) :
 au démarrage suivant, StsServer et AuthServer de NexusForever restent arrêtés et leurs ports (6600, 23115) ne sont pas
 contrôlés, pour qu'un autre programme sur la même base (StarCore, `starcore run`) les prenne. Les 7 autres serveurs
-démarrent normalement. Les serveurs externes ne sont sondés (connexion TCP ouverte puis refermée) qu'à la fin du démarrage,
-au lancement du jeu (JOUER refusé s'ils n'écoutent pas), sur `status`/`verify` : Services les affiche « externe : en
-écoute » ou « externe : absent ». Changer le réglage pendant que le serveur tourne s'applique au prochain démarrage.
+démarrent normalement. L'état des serveurs externes est suivi en direct, toutes les 2 s, en lisant la table des ports TCP
+en écoute de Windows (`process::tcp_listeners`, `GetExtendedTcpTable`, IPv4 et IPv6) : **aucune connexion** n'est ouverte vers
+StarCore. Services affiche « externe : <programme> » avec son PID (ou « externe : absent »), l'Accueil « <programme> à l'écoute »
+ou « en attente de StarCore » ; l'arrivée et le départ du programme sont écrits dans `Logs\launcher.log` et, serveur
+démarré, signalés par un message. JOUER est refusé si rien n'écoute. Changer le réglage pendant que le serveur tourne
+s'applique au prochain démarrage.
 Sans le réglage, un port 6600 ou 23115 occupé bloque le démarrage avec un message qui le mentionne.
 
 ## Ligne de commande

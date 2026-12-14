@@ -133,7 +133,7 @@ fn headless(h: orchestrator::Handles, actions: Vec<Vec<String>>) -> i32 {
         match a[0].as_str() {
             "start" | "status" => {
                 for sv in &s.services {
-                    out(format!("  {:<16} {:<10} pid {:<6} port {}", sv.key, if sv.external { if sv.ready { "externe" } else { "ext.absent" } } else if sv.ready { "prêt" } else if sv.running { "démarrage" } else { "arrêté" }, sv.pid, sv.port.map(|p| p.to_string()).unwrap_or_else(|| "-".into())));
+                    out(format!("  {:<16} {:<10} pid {:<6} port {}", sv.key, if sv.external { if sv.ready { "externe" } else { "ext.absent" } } else if sv.ready { "prêt" } else if sv.running { "démarrage" } else { "arrêté" }, sv.pid, sv.port.map(|p| p.to_string()).unwrap_or_else(|| "-".into())) + &if sv.external && !sv.owner.is_empty() { format!(" ({})", sv.owner) } else { String::new() });
                 }
                 if a[0] == "status" {
                     out(format!("  base : {} ; comptes : {} ; personnages : {} ; monde : {}", if s.db_up { "en service" } else { "arrêtée" }, s.accounts.len(), s.characters.len(), s.world_info));

@@ -23,6 +23,7 @@ tungstenite = "0.29"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
