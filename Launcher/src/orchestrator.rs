@@ -15,7 +15,6 @@ use crate::services::{self, LogBook, Running, SERVICES};
 use crate::settings::{DbCredentials, InstallState, Settings};
 use crate::util::log;
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -151,6 +150,7 @@ pub fn spawn(layout: Layout, settings: Settings) -> Handles {
         running: Vec::new(),
         job: crate::process::Job::new(),
         game: None,
+        game_started: Instant::now(),
         state: State::Stopped,
         last_slow: Instant::now() - Duration::from_secs(60),
         last_external: Instant::now() - Duration::from_secs(60),
@@ -168,7 +168,9 @@ struct Orchestrator {
     db: Option<MariaDb>,
     running: Vec<Running>,
     job: Option<crate::process::Job>,
-    game: Option<Child>,
+    game: Option<client::GameProcess>,
+    /// Lancement du jeu : une fermeture dans les secondes qui suivent signale un client qui a refusé ses arguments.
+    game_started: Instant,
     state: State,
     last_slow: Instant,
     /// Connexion externe en vigueur : celle du dernier démarrage tant que les serveurs tournent, sinon le réglage.
@@ -721,8 +723,8 @@ impl Orchestrator {
     }
 
     fn game_running(&mut self) -> bool {
-        match self.game.as_mut() {
-            Some(c) => matches!(c.try_wait(), Ok(None)),
+        match self.game.as_ref() {
+            Some(g) => g.try_wait().is_none(),
             None => false,
         }
     }
@@ -754,6 +756,7 @@ impl Orchestrator {
         let child = client::launch(&info, &lang)?;
         log(format!("client lancé (langue {lang}, pid {})", child.id()));
         self.game = Some(child);
+        self.game_started = Instant::now();
         self.set(State::Playing, "Jeu lancé : connecte-toi avec l'adresse et le mot de passe de ton compte.", 1.0);
         Ok(())
     }
@@ -785,7 +788,26 @@ impl Orchestrator {
             }
         }
         if self.state == State::Playing && !self.game_running() {
-            self.game = None;
+            let code = self.game.take().and_then(|g| g.try_wait());
+            let after = self.game_started.elapsed();
+            if after < Duration::from_secs(20) {
+                // fermé aussitôt : le client a refusé ses arguments ou n'a pas pu démarrer ; pas de partie, pas de sauvegarde
+                let info = client::probe(&client::client_dir(&self.layout, &self.settings));
+                let mut relaunched = Vec::new();
+                for pid in crate::process::find_by_path(&client::original_launcher(&info)) {
+                    if crate::process::kill_pid(pid) {
+                        relaunched.push(pid);
+                    }
+                }
+                self.set(State::Ready, "Le jeu s'est fermé aussitôt après son lancement.", 1.0);
+                let mut msg = format!("le jeu s'est fermé {} s après son lancement (code {})", after.as_secs(), code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()));
+                if !relaunched.is_empty() {
+                    msg.push_str(" en relançant son launcher d'origine (WildStar.exe, fermé par StarHome)");
+                }
+                msg.push_str(&format!(" : voir les rapports du client dans {}", info.dir.join("Errors").display()));
+                self.op_error(msg);
+                return;
+            }
             self.set(State::Ready, "Jeu fermé.", 1.0);
             if self.settings.auto_backup_on_game_exit {
                 if let Some(db) = self.db.clone() {
@@ -841,9 +863,8 @@ impl Orchestrator {
                 }
             }
             Command::KillGame => {
-                if let Some(mut c) = self.game.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
+                if let Some(g) = self.game.take() {
+                    g.kill();
                     log("client fermé de force");
                 }
             }

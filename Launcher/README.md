@@ -24,7 +24,7 @@ L'icône (`assets/starhome.ico`) est intégrée par `build.rs` (winresource). Im
 | `srp6.rs` | vérificateur SRP6 identique à NexusForever (tests sur vecteurs produits par le code C#) |
 | `extract.rs` | extraction des tables, langues et cartes depuis le client (NexusForever.MapGenerator) dans `Server\Data`, au premier démarrage ou sur demande |
 | `backup.rs` | sauvegardes zip vérifiées (SHA-256) des bases utilisateur + réglages, rotation, restauration |
-| `client.rs` | détection du client (version 16042, archives de langue), lancement sur 127.0.0.1 |
+| `client.rs` | détection du client (version 16042, archives de langue), lancement sur 127.0.0.1 (`CreateProcessW`), suivi du processus du jeu |
 | `console.rs` | console du serveur de monde (WebSocket `ws://127.0.0.1:5000/ws/commands`) |
 | `process.rs` | recherche de processus par chemin, Ctrl+C vers une console cachée (arrêt propre .NET), job « fermeture = arrêt », ports TCP en écoute et leur processus (table de Windows) |
 | `paths.rs`, `settings.rs`, `util.rs` | disposition des dossiers, ports, réglages, identifiants, journal, utilitaires |
@@ -36,6 +36,17 @@ Contrôle des composants → données du jeu (extraites du client si `Server\Dat
 → étape 1 (STS, Auth, API comptes/personnages), étape 2 (Personnages, Discussion, Amis, Groupes), étape 3 (Monde).
 Un service est « prêt » quand il a écrit `Application started` et que son port répond. Arrêt dans l'ordre inverse par
 Ctrl+C (le monde enregistre les joueurs), puis MariaDB par `SHUTDOWN`. Fermer la fenêtre arrête tout d'abord.
+
+## Lancement du jeu (JOUER)
+Comme `NexusForever.ClientConnector` : `CreateProcessW` avec l'exécutable à part (`Client64\WildStar64.exe`, dossier de
+travail `Client64`) et pour ligne de commande **les arguments seuls** : `/auth 127.0.0.1 /authNc 127.0.0.1 /lang fr
+/patcher 127.0.0.1 /SettingsKey WildStar /realmDataCenterId 9`. Ne pas passer par `std::process::Command`, qui met le chemin
+de l'exécutable en tête : le client refuse alors ses arguments et relance son launcher d'origine (`WildStar.exe`), qui
+cherche son serveur de mise à jour sur Internet (« Échec de la mise à jour… a02f0067 / Accès refusé 80070005 »).
+Le jeu est suivi par sa poignée de processus jusqu'à sa fermeture (sauvegarde automatique ensuite). S'il se ferme dans
+les 20 s, StarHome le signale comme un échec de lancement, ferme un `WildStar.exe` relancé et ne fait pas de sauvegarde.
+Les rapports de plantage du client sont dans `WildStar\Errors`. Essai avec le vrai client, jeu fermé :
+`cargo test --release real_client -- --ignored --nocapture`.
 
 ## Connexion externe (StarCore)
 Réglage `external_login` (Paramètres → Développement → « Connexion externe », ou `--do login external|nexusforever`) :
