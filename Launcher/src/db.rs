@@ -359,6 +359,22 @@ innodb_flush_log_at_trx_commit=2\nlog_error={log}\npid-file={pid}\n\n[client]\np
         .map_err(|e| e.to_string())
     }
 
+    /// Complète les messages d'accueil du royaume (`server_message`) pour le client français, sans toucher aux textes
+    /// existants. Renvoie le nombre de lignes ajoutées. Voir `missing_french_messages`.
+    pub fn ensure_realm_messages(&self) -> Result<usize, String> {
+        let mut c = self.conn()?;
+        let rows: Vec<(u8, u8, String)> =
+            c.query("SELECT `index`, language, message FROM nexus_forever_auth.server_message").map_err(|e| e.to_string())?;
+        let missing = missing_french_messages(&rows);
+        for (index, message) in &missing {
+            c.exec_drop(
+                "INSERT IGNORE INTO nexus_forever_auth.server_message (`index`, language, message) VALUES (?, ?, ?)",
+                (index, LANGUAGE_FRENCH, message),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(missing.len())
+    }
     // ---------------------------------------------------------------- export / import
 
     /// Export cohérent d'une base (--single-transaction : tables InnoDB).
@@ -406,8 +422,47 @@ innodb_flush_log_at_trx_commit=2\nlog_error={log}\npid-file={pid}\n\n[client]\np
     }
 }
 
+/// Langue française dans les listes de textes du serveur (0 anglais, 1 allemand, 2 français).
+const LANGUAGE_FRENCH: u8 = 2;
+
+/// Messages d'accueil à ajouter en français : (index, texte).
+///
+/// NexusForever ne fournit que l'anglais et l'allemand et envoie une liste de textes qui s'arrête à la plus grande langue
+/// présente. Le client français lit la 3e case sans contrôler la longueur (`GetLastRealmMessages`, écran des
+/// personnages) : avec deux textes, il lit hors de la liste et plante de façon aléatoire (Access violation, `OnLoad`).
+/// Un texte vide suffit : le client affiche alors celui de la première langue.
+fn missing_french_messages(rows: &[(u8, u8, String)]) -> Vec<(u8, String)> {
+    let mut indexes: Vec<u8> = rows.iter().map(|r| r.0).collect();
+    indexes.sort_unstable();
+    indexes.dedup();
+    indexes
+        .into_iter()
+        .filter(|i| !rows.iter().any(|r| r.0 == *i && r.1 >= LANGUAGE_FRENCH))
+        .map(|i| {
+            let stock = rows.iter().any(|r| r.0 == i && r.1 == 0 && r.2.starts_with("Welcome to this NexusForever server!"));
+            let text = if stock { "Bienvenue sur ce serveur NexusForever !\r\nSite : https://github.com/NexusForever/NexusForever" } else { "" };
+            (i, text.to_string())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn french_realm_message_is_added_only_when_the_list_is_too_short() {
+        let row = |i: u8, l: u8, m: &str| (i, l, m.to_string());
+        // base d'origine de NexusForever : anglais et allemand seulement
+        let stock = [row(0, 0, "Welcome to this NexusForever server!\r\nVisit: x"), row(0, 1, "Willkommen")];
+        let added = super::missing_french_messages(&stock);
+        assert_eq!(added.len(), 1);
+        assert!(added[0].0 == 0 && added[0].1.starts_with("Bienvenue"));
+        // texte personnalisé : case vide, le client reprend la première langue
+        assert_eq!(super::missing_french_messages(&[row(3, 0, "Hello")]), [(3, String::new())]);
+        // déjà complet, ou aucun message : rien à faire
+        assert!(super::missing_french_messages(&[row(0, 0, "Hello"), row(0, 2, "Salut")]).is_empty());
+        assert!(super::missing_french_messages(&[]).is_empty());
+    }
+
     #[test]
     fn roles_round_trip() {
         assert_eq!(super::role_id("administrator"), 3);

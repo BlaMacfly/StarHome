@@ -32,7 +32,7 @@ L'icône (`assets/starhome.ico`) est intégrée par `build.rs` (winresource). Im
 ## Démarrage du serveur
 Contrôle des composants → données du jeu (extraites du client si `Server\Data` est vide, ≈ 5 min, dossier de travail `Server\Data.extraction` remplacé seulement en cas de succès) → MariaDB (créée au premier lancement, mots de passe aléatoires dans `UserData/db-credentials.json`)
 → bases et utilisateur → migrations si le commit du serveur ou les fichiers de `worlddb` ont changé (`UserData/install-state.json`)
-→ royaume (nom, 127.0.0.1:24000) → arrêt des processus orphelins, contrôle des ports, purge des files de messages
+→ royaume (nom, 127.0.0.1:24000), message d'accueil français ajouté s'il manque → arrêt des processus orphelins, contrôle des ports, purge des files de messages
 → étape 1 (STS, Auth, API comptes/personnages), étape 2 (Personnages, Discussion, Amis, Groupes), étape 3 (Monde).
 Un service est « prêt » quand il a écrit `Application started` et que son port répond. Arrêt dans l'ordre inverse par
 Ctrl+C (le monde enregistre les joueurs), puis MariaDB par `SHUTDOWN`. Fermer la fenêtre arrête tout d'abord.
@@ -48,6 +48,12 @@ les 20 s, StarHome le signale comme un échec de lancement, ferme un `WildStar.e
 Les rapports de plantage du client sont dans `WildStar\Errors`. Essai avec le vrai client, jeu fermé :
 `cargo test --release real_client -- --ignored --nocapture`.
 
+### Message d'accueil et client français
+`nexus_forever_auth.server_message` n'a d'origine que l'anglais (0) et l'allemand (1), et NexusForever (comme StarCore) envoie
+une liste arrêtée à la plus grande langue présente. Le client français lit la case 2 sans contrôler la longueur
+(`GetLastRealmMessages`, écran des personnages) : lecture hors de la liste et plantage aléatoire (Access violation,
+« Function: OnLoad »). `db::ensure_realm_messages` ajoute donc la ligne française à chaque démarrage si elle manque, sans
+modifier les textes existants ; pour un texte anglais personnalisé, elle est vide et le client affiche la case 0.
 ## Connexion externe (StarCore)
 Réglage `external_login` (Paramètres → Développement → « Connexion externe », ou `--do login external|nexusforever`) :
 au démarrage suivant, StsServer et AuthServer de NexusForever restent arrêtés et leurs ports (6600, 23115) ne sont pas

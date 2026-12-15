@@ -617,6 +617,11 @@ impl Orchestrator {
         let db = self.ensure_db()?;
         self.migrate(&db, false)?;
         db.update_realm(&self.settings.realm_name)?;
+        // sans texte français, le client plante à l'écran des personnages
+        let added = db.ensure_realm_messages()?;
+        if added > 0 {
+            log(format!("message d'accueil du royaume complété en français ({added})"));
+        }
         self.refresh_accounts();
 
         // serveurs d'une session précédente (mêmes exécutables) : arrêtés avant de relancer
