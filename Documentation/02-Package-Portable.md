@@ -7,7 +7,7 @@
 Prérequis : `Build/Build-Server.ps1` (serveurs et MapGenerator), `Build/Copy-DotnetRuntime.ps1`, `cargo build --release`
 dans `Launcher`, MariaDB dans `Server/Database/mariadb`, base monde dans `nexusforever/worlddb`.
 
-## Contenu (v0.2.0 : 1 220 fichiers, 540 Mo ; zip 183 Mo)
+## Contenu (v0.2.1 : 1 220 fichiers, 540 Mo ; zip 184 Mo)
 | Élément | Origine | Taille |
 |---|---|---|
 | `StarHome.exe`, `LISEZMOI.txt` | launcher compilé, `Build/package-files/LISEZMOI.txt` | 10 Mo |
@@ -64,4 +64,14 @@ Second passage : `--do extract` (295 s, données remplacées), `--do start` sans
 compte, arrêt en 3,8 s. Capture de l'Accueil sans client configuré : encadré de choix du dossier affiché.
 Le dossier de test (dont les 3,4 Go extraits) a été supprimé après le test.
 
-Non testé : connexion du client au serveur depuis le package (même binaires que l'installation de développement).
+Connexion du client au serveur : non testée pour la 0.2.0 (voir 0.2.1).
+
+## 0.2.1 (2026-12-15)
+Par rapport à la 0.2.0, seuls changent `StarHome.exe`, ses sources, le mode d'emploi et `LICENCES/SOURCES.md` (empreintes
+comparées) : serveurs, MariaDB, .NET et base monde sont identiques. Connexion et entrée en jeu réussies avec ces
+corrections sur l'installation de développement.
+
+Test d'installation vierge depuis le zip (2026-12-15) : extraction (115 cartes, 385 fichiers de tables, mêmes noms et tailles
+que la référence), base neuve, 28 fichiers de la base monde, message d'accueil français ajouté, 9 serveurs prêts ; compte, console,
+sauvegarde et arrêt propre ; 577 s en tout. Second démarrage avec `--do play` : 20 s, client resté ouvert et relié au STS,
+pas de launcher d'origine relancé. Connexion à un compte non refaite depuis le package.

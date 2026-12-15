@@ -60,5 +60,6 @@ client, extraction des cartes) sont faites et justes, il restait toute la mise e
 - Interface : captures des onglets Accueil, Services (pastilles d'état), Console ; fermeture de la fenêtre = arrêt complet.
 - Restauration : sauvegarde de sécurité « avant restauration » créée, 6 bases réimportées (28 s), comptes retrouvés.
   Comptes et sauvegardes de test supprimés ensuite : la base est livrée sans compte.
-- Non testé ici : connexion du client WildStar jusqu'en jeu (à faire par l'utilisateur : bouton JOUER après avoir créé
-  son compte dans l'onglet Comptes).
+- Connexion du client jusqu'en jeu (2026-12-15, client français, STS et Auth de NexusForever) : compte, écran des
+  personnages, création d'un personnage et entrée en jeu, fermeture normale du client. Il a fallu corriger le lancement du
+  client et ajouter le message d'accueil français (voir `Launcher/README.md`).

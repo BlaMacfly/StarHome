@@ -24,6 +24,9 @@ Les démarrages suivants ne prennent que la dernière étape.
 - Onglet **Comptes** : choisis une adresse (n'importe laquelle, elle ne sert que d'identifiant) et un mot de passe.
   Le rôle **Administrateur** donne accès à toutes les commandes du jeu.
 - **JOUER** lance WildStar connecté à ton serveur : saisis la même adresse et le même mot de passe.
+- À la création d'un personnage, préfère le départ **Vétéran** (en anglais, « Veteran ») : il commence dans une vraie zone
+  de départ. Le mode **Novice** commence dans la zone d'initiation, presque vide sur ce serveur.
+- Laisse StarHome ouvert pendant que tu joues : le fermer arrête le serveur.
 - En jeu, les commandes s'écrivent dans la discussion avec `!` : `!help` liste les catégories
   (téléportation, objets, niveaux, monnaies…). Elles sont aussi disponibles dans l'onglet **Console** sans le `!`.
 
@@ -45,6 +48,7 @@ changement de client, ou si une zone semble abîmée).
 ## En cas de problème
 - Onglet **Journaux** : journal de chaque serveur, de l'extraction et du launcher (fichiers dans `Logs\`).
 - **Vérifier l'installation** (Accueil) produit un rapport à copier.
+- Le jeu se ferme tout seul : ses rapports de plantage sont dans le dossier `Errors` de ton client WildStar.
 - « Port déjà utilisé » : un autre programme occupe un port de StarHome (3317, 6600, 23115, 24000, 5000, 4000, 4001).
 - Fermer StarHome arrête proprement le serveur et la base de données.
 
